@@ -1,0 +1,3 @@
+# Coordinator assigns only, never executes — strict module boundary
+
+The `coordinator` module handles REST, leader election, and the scan/assign loop. It never runs a job. Job execution lives in the separate `worker` module. They communicate through an `AssignmentSink` interface in `common`, with a local in-process implementation for Phase 1-2 and a Redis-based one for Phase 3+. This ensures `coordinator` stays free of execution concerns so the module boundary is real from day one, even though both modules ship in the same JAR during early phases. The alternative — a combined module that spins off execution as an afterthought — would make the Phase 3 split harder and risk leaking execution coupling into scheduling code.

@@ -1,0 +1,3 @@
+# Occurrence key fixed across retries for split-brain idempotency
+
+When a job execution is reassigned mid-flight, the new attempt uses the same `occurrence_key` as the old one. The key lives on the `job_executions` row and is assigned once per due fire, never incremented on retry. This protects against split-brain: if worker A (slow but alive) and worker B (reassigned) both call the side-effect, the destination sees the same key twice and deduplicates. If we gave each attempt a new key, split-brain would cause duplicate side-effects. Two-layer dedup: (1) internal — worker checks for a completed attempt with this `occurrence_key` before executing; (2) external — destination service atomically deduplicates on the key at side-effect time.
