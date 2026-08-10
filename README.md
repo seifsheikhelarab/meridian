@@ -2,7 +2,7 @@
 
 Distributed job scheduler — a scaled-down Quartz/Temporal.
 
-**Status:** Phase 1 complete. Job CRUD + single-process polling worker working.
+**Status:** Phase 5 in progress. Job CRUD + SKIP LOCKED claiming + Redis heartbeats/leader election + leader-only scanning + retry/dead-letter (ADR-0003) + occurrence keys (ADR-0001) + HTTP completion reporting (ADR-0004) + claim-lease reaper (ADR-0005).
 
 ## Quick start
 
@@ -27,6 +27,8 @@ curl http://localhost:8080/jobs
 curl http://localhost:8080/jobs/{id}
 ```
 
+Full API contract (fields, validation, status codes): [docs/api.md](docs/api.md).
+
 ## Stack
 
 - Java 26, Spring Boot 4.1.0 (WebMVC)
@@ -41,21 +43,26 @@ src/main/java/com/seifsheikhelarab/meridian/
 ├── MeridianApplication.java
 ├── common/
 │   ├── JobHandler.java                  # interface for job execution
+│   ├── WorkerIdentity.java              # per-process UUID
 │   └── model/
 │       ├── Job.java                     # job record
 │       ├── JobExecution.java            # execution record
 │       ├── JobType.java                 # ONE_SHOT | CRON
-│       ├── JobStatus.java               # SCHEDULED | COMPLETED | FAILED
+│       ├── JobStatus.java               # SCHEDULED | CLAIMED | COMPLETED | FAILED
 │       └── ExecutionStatus.java         # COMPLETED | FAILED
 ├── coordinator/
 │   ├── db/
 │   │   ├── JobRepository.java           # repository interface
 │   │   └── JdbcJobRepository.java       # NamedParameterJdbcTemplate impl
+│   ├── election/
+│   │   └── LeaderElection.java          # Redis SET NX PX lock
+│   ├── heartbeat/
+│   │   └── HeartbeatService.java        # Redis TTL heartbeat
 │   ├── rest/
 │   │   └── JobController.java           # POST/GET /jobs, GET /jobs/{id}
 │   └── scanning/
-│       ├── ScanningEngine.java          # polls due jobs, executes, records results
-│       └── ScanScheduler.java           # @Scheduled every 5s
+│       ├── ScanningEngine.java          # claims due jobs, executes, records
+│       └── ScanScheduler.java           # @Scheduled every 5s, leader only
 └── worker/
     └── execution/
         └── LoggingJobHandler.java       # log-only handler
@@ -74,9 +81,9 @@ src/main/java/com/seifsheikhelarab/meridian/
 | Phase | What |
 |-------|------|
 | 0 | Multi-module split, Docker Compose, Flyway |
-| **1** | **Job model, CRUD REST, single polling worker ← current** |
+| 1 | Job model, CRUD REST, single polling worker |
 | 2 | `SELECT ... FOR UPDATE SKIP LOCKED` claiming |
-| 3 | Redis heartbeats + leader election |
+| **3** | **Redis heartbeats + leader election ← current** |
 | 4 | Job assignment across workers via Redis |
 | 5 | Failure handling (kill -9, reassign, idempotency, dead-letter) |
 | 6 | Observability (Actuator, Prometheus, Grafana) + load test |

@@ -23,8 +23,16 @@ _Avoid_: scheduler-api, control-plane
 **AssignmentSink**:
 Interface in `common` that bridges coordinator and worker. Phase 1-2 uses `LocalAssignmentSink` (same-process direct call); Phase 3+ swaps to `RedisAssignmentSink` (cross-process). This keeps the coordinator module free of execution concerns.
 
+**Assignment**:
+A unit of work handed from the coordinator to a worker: one `Job` destined for one worker. Created by the coordinator's scan loop and delivered through the `AssignmentSink`. Carries an `occurrence_key` (ADR-0001), fixed across retries and reassignments, so a re-delivered assignment can be deduplicated at the destination.
+_Avoid_: Task (reserved for a future concept)
+
 **Worker Identity**:
 An ephemeral UUID generated at each worker startup. Used as `workerId` in heartbeats, execution rows, and assignment targets. Not stable across restarts — reassignment queries match on this UUID, so a restarted worker never claims old in-flight executions.
+
+**Completion Report**:
+The worker→coordinator HTTP report of a job execution's terminal outcome: `startedAt`, `success`, `errorMessage`, POSTed to `POST /jobs/{id}/completions` (ADR-0004). The coordinator alone turns it into an execution row and the retry/dead-letter transition. A CLAIMED-status guard makes duplicate reports harmless; occurrence keys (ADR-0001) give the destination side-effect its idempotency.
+_Avoid_: Result, outcome, receipt
 
 **Dead Letter**:
 Terminal state for both one-shot and cron jobs. One-shot: never retried. Cron: schedule paused — coordinator stops creating new fires. Only an admin action (`POST /jobs/{id}/requeue` or manual DB update) can bring a job out of dead-letter.
@@ -39,8 +47,15 @@ A separate counter on the `jobs` row, distinct from per-occurrence `attempt`. Tr
 **Paused** (cron only):
 Manual admin action that stops the coordinator from scanning this schedule. Only way out is `POST /jobs/{id}/resume`. Not automatic — separate from dead_letter.
 
+**Reaper**:
+The coordinator's leader-side task that turns a claim into a lease: on every scan pass it reclaims
+jobs stuck in `CLAIMED` longer than `meridian.lease.ttl` (default 60s), flipping them back to
+`SCHEDULED` for re-delivery. Preserves the occurrence key (ADR-0001) and never consumes the retry
+budget (ADR-0005).
+_Avoid_: Reassigner, janitor, sweeper
+
 **Occurrence Key** (formerly `logical_version`):
-An idempotency key on `job_executions`, one per due fire. Does NOT increment on retry/reassign — stays fixed across all attempts for that fire. This protects against split-brain: if worker A (slow but alive) and worker B (reassigned) both call the side-effect, the same key lets the destination dedupe. Two layers: (1) internal check — query `job_executions` for a completed attempt with this key before executing; (2) external dedup — destination service checks the key atomically at side-effect time.
+An idempotency key, one per due fire. Held on the `jobs` row (one per one-shot job; a per-fire table replaces this when cron lands) and copied onto every attempt's `job_executions` row. Does NOT increment on retry/reassign — stays fixed across all attempts for that fire. This protects against split-brain: if worker A (slow but alive) and worker B (reassigned) both call the side-effect, the same key lets the destination dedupe. Two layers: (1) internal check — query `job_executions` for a completed attempt with this key before executing (worker-side, today a bounded in-memory best-effort dedup); (2) external dedup — destination service checks the key atomically at side-effect time.
 
 **Worker** (module):
 Service module. Pulls job assignments and executes them. Does not scan, assign, or elect. Depends on `common` only, not on `coordinator`.

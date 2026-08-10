@@ -10,5 +10,9 @@ public record Job(
     String cronExpr,
     Instant runAt,
     JobStatus status,
-    Instant createdAt
+    Instant createdAt,
+    Integer maxRetries,
+    int attempt,
+    Instant nextAttemptAt,
+    UUID occurrenceKey
 ) {}

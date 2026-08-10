@@ -11,5 +11,6 @@ public record JobExecution(
     Instant startedAt,
     Instant finishedAt,
     ExecutionStatus status,
-    String errorMessage
+    String errorMessage,
+    UUID occurrenceKey
 ) {}

@@ -13,11 +13,15 @@ Distributed job scheduler (scaled-down Quartz/Temporal).
 
 ## Status
 
-Phase 1 code complete:
+Phase 3 code complete:
 - `jobs` / `job_executions` tables via Flyway migration
 - `POST /jobs`, `GET /jobs/{id}`, `GET /jobs` via `JobController`
-- `ScanningEngine` polls due rows every 5s, executes via `JobHandler`, writes execution row
-- `docker-compose.yml` with Postgres 17 + Redis 7 (Redis unused until Phase 3+)
+- `ScanningEngine` claims due rows atomically (`UPDATE ... RETURNING *` with `FOR UPDATE SKIP LOCKED` subquery), executes via `JobHandler`, writes execution row
+- `LeaderElection` via Redis `SET NX PX` lock, renewed by current holder
+- `HeartbeatService` writes `heartbeat:{workerId}` with TTL every 3s
+- Only the leader runs the scan loop (`ScanScheduler` checks `leaderElection.isLeader()`)
+- `docker-compose.yml` with Postgres 17 + Redis 7
+- Tests use Testcontainers for Postgres + Redis (no external infra needed)
 - Single module — multi-module split deferred to Phase 0
 
 ## Plan
@@ -28,15 +32,15 @@ Phase 1 code complete:
 
 | Command | Purpose |
 |---------|---------|
-| `JAVA_HOME="/c/Program Files/Java/jdk-26.0.1" ./mvnw spring-boot:run` | Run the app |
-| `JAVA_HOME="/c/Program Files/Java/jdk-26.0.1" ./mvnw test` | Run tests |
-| `JAVA_HOME="/c/Program Files/Java/jdk-26.0.1" ./mvnw verify` | Full build including tests |
+| `./mvnw spring-boot:run` | Run the app |
+| `./mvnw test` | Run tests |
+| `./mvnw verify` | Full build including tests |
 | `./mvnw clean` | Clean `target/` |
 
 ## Key conventions
 
 - **Flyway over JPA auto-ddl** — `project.md` is explicit: write `V{version}__{description}.sql` from the start. Never use `spring.jpa.hibernate.ddl-auto`.
-- **Local dev infra** — Postgres + Redis via `docker-compose.yml` (not yet created; Phase 0 task).
+- **Local dev infra** — Postgres + Redis via `docker-compose.yml`.
 - **No interfaces with one implementation** — see the `ScanningEngine` class (concrete, no interface). Don't add a redundant interface layer.
 - **Idempotency keys** — use `job_id + logical_version`, not execution row ID (Phase 5).
 - **No speculative multi-module** — stay single-module until Phase 0 splits it.
@@ -48,3 +52,17 @@ Installed via `skills-lock.json`:
 - `java-springboot` — Spring Boot conventions
 - `spring-boot-testing` — testing patterns for Spring Boot 4 / JUnit 6 / AssertJ
 - Various `mattpocock/skills` engineering skills (implement, code-review, diagnosing-bugs, etc.)
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as GitHub issues, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Five canonical triage roles use the default label strings (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context — one `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.

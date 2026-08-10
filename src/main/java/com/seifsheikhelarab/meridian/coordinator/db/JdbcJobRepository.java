@@ -3,6 +3,7 @@ package com.seifsheikhelarab.meridian.coordinator.db;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -11,30 +12,38 @@ import java.util.UUID;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
+import com.seifsheikhelarab.meridian.common.JobHandler;
+import com.seifsheikhelarab.meridian.common.WorkerIdentity;
 import com.seifsheikhelarab.meridian.common.model.ExecutionStatus;
 import com.seifsheikhelarab.meridian.common.model.Job;
 import com.seifsheikhelarab.meridian.common.model.JobExecution;
 import com.seifsheikhelarab.meridian.common.model.JobStatus;
 import com.seifsheikhelarab.meridian.common.model.JobType;
+import com.seifsheikhelarab.meridian.coordinator.retry.RetryPolicy;
 
 @Repository
-@ConditionalOnProperty(name = "meridian.jdbc.enabled", havingValue = "true", matchIfMissing = true)
 public class JdbcJobRepository implements JobRepository {
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final Clock clock;
+    private final WorkerIdentity identity;
+    private final RetryPolicy retryPolicy;
 
-    public JdbcJobRepository(NamedParameterJdbcTemplate jdbc) {
+    public JdbcJobRepository(NamedParameterJdbcTemplate jdbc, Clock clock, WorkerIdentity identity, RetryPolicy retryPolicy) {
         this.jdbc = jdbc;
+        this.clock = clock;
+        this.identity = identity;
+        this.retryPolicy = retryPolicy;
     }
 
     @Override
     public void save(Job job) {
         jdbc.update("""
-            INSERT INTO jobs (id, job_type, payload, cron_expr, run_at, status, created_at)
-            VALUES (:id, :jobType, :payload::jsonb, :cronExpr, :runAt, :status, :createdAt)
+            INSERT INTO jobs (id, job_type, payload, cron_expr, run_at, status, created_at, max_retries)
+            VALUES (:id, :jobType, :payload::jsonb, :cronExpr, :runAt, :status, :createdAt, :maxRetries)
             """,
             new MapSqlParameterSource()
                 .addValue("id", job.id())
@@ -43,7 +52,8 @@ public class JdbcJobRepository implements JobRepository {
                 .addValue("cronExpr", job.cronExpr())
                 .addValue("runAt", ts(job.runAt()))
                 .addValue("status", job.status().name())
-                .addValue("createdAt", ts(job.createdAt())));
+                .addValue("createdAt", ts(job.createdAt()))
+                .addValue("maxRetries", job.maxRetries()));
     }
 
     @Override
@@ -59,19 +69,21 @@ public class JdbcJobRepository implements JobRepository {
     }
 
     @Override
-    public List<Job> findByStatus(JobStatus status) {
-        return jdbc.query("SELECT * FROM jobs WHERE status = :status",
-            new MapSqlParameterSource("status", status.name()), new JobRowMapper());
-    }
-
-    @Override
-    public List<Job> findDueJobs(Instant now, int limit) {
+    public List<Job> claimDue(Instant now, int limit) {
         return jdbc.query("""
-            SELECT * FROM jobs
-            WHERE run_at <= :now
-              AND status = 'SCHEDULED'
-            ORDER BY run_at
-            LIMIT :limit
+            UPDATE jobs
+            SET status = 'CLAIMED',
+                claimed_at = :now,
+                occurrence_key = COALESCE(occurrence_key, gen_random_uuid())
+            WHERE id IN (
+                SELECT id FROM jobs
+                WHERE status = 'SCHEDULED'
+                  AND ((attempt = 0 AND (run_at IS NULL OR run_at <= :now)) OR (attempt > 0 AND next_attempt_at <= :now))
+                ORDER BY COALESCE(next_attempt_at, run_at)
+                LIMIT :limit
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING *
             """,
             new MapSqlParameterSource()
                 .addValue("now", ts(now))
@@ -80,20 +92,47 @@ public class JdbcJobRepository implements JobRepository {
     }
 
     @Override
-    public void updateStatus(UUID id, JobStatus status) {
-        jdbc.update("UPDATE jobs SET status = :status WHERE id = :id",
+    public int reclaimStuckClaims(Instant cutoff, int limit) {
+        return jdbc.update("""
+            UPDATE jobs
+            SET status = 'SCHEDULED', claimed_at = NULL
+            WHERE id IN (
+                SELECT id FROM jobs
+                WHERE status = 'CLAIMED' AND claimed_at < :cutoff
+                ORDER BY claimed_at
+                LIMIT :limit
+                FOR UPDATE SKIP LOCKED
+            )
+            """,
             new MapSqlParameterSource()
-                .addValue("id", id)
-                .addValue("status", status.name()));
+                .addValue("cutoff", ts(cutoff))
+                .addValue("limit", limit));
     }
 
     @Override
-    public void saveExecution(JobExecution execution) {
+    @Transactional
+    public void recordCompletion(Job job, JobHandler.Result result, Instant startedAt) {
+        var attempt = jdbc.queryForObject("""
+            UPDATE jobs SET attempt = attempt + 1 WHERE id = :id RETURNING attempt
+            """,
+            new MapSqlParameterSource("id", job.id()), Integer.class);
+
+        var finishedAt = clock.instant();
+        var execution = new JobExecution(
+            UUID.randomUUID(),
+            job.id(),
+            identity.getId(),
+            attempt,
+            startedAt,
+            finishedAt,
+            result.success() ? ExecutionStatus.COMPLETED : ExecutionStatus.FAILED,
+            result.errorMessage(),
+            job.occurrenceKey());
         jdbc.update("""
             INSERT INTO job_executions (id, job_id, worker_id, attempt,
-                                        started_at, finished_at, status, error_message)
+                                        started_at, finished_at, status, error_message, occurrence_key)
             VALUES (:id, :jobId, :workerId, :attempt,
-                    :startedAt, :finishedAt, :status, :errorMessage)
+                    :startedAt, :finishedAt, :status, :errorMessage, :occurrenceKey)
             """,
             new MapSqlParameterSource()
                 .addValue("id", execution.id())
@@ -103,25 +142,38 @@ public class JdbcJobRepository implements JobRepository {
                 .addValue("startedAt", ts(execution.startedAt()))
                 .addValue("finishedAt", ts(execution.finishedAt()))
                 .addValue("status", execution.status().name())
-                .addValue("errorMessage", execution.errorMessage()));
-    }
+                .addValue("errorMessage", execution.errorMessage())
+                .addValue("occurrenceKey", execution.occurrenceKey()));
 
-    @Override
-    public void updateExecutionStatus(UUID executionId, ExecutionStatus status, Instant finishedAt, String errorMessage) {
-        jdbc.update("""
-            UPDATE job_executions
-            SET status = :status, finished_at = :finishedAt, error_message = :errorMessage
-            WHERE id = :id
-            """,
-            new MapSqlParameterSource()
-                .addValue("id", executionId)
-                .addValue("status", status.name())
-                .addValue("finishedAt", ts(finishedAt))
-                .addValue("errorMessage", errorMessage));
+        if (result.success()) {
+            jdbc.update("""
+                UPDATE jobs SET status = 'COMPLETED', next_attempt_at = NULL, claimed_at = NULL
+                WHERE id = :id
+                """,
+                new MapSqlParameterSource("id", job.id()));
+        } else if (retryPolicy.isExhausted(attempt, job.maxRetries())) {
+            jdbc.update("""
+                UPDATE jobs SET status = 'DEAD_LETTER', next_attempt_at = NULL, claimed_at = NULL
+                WHERE id = :id
+                """,
+                new MapSqlParameterSource("id", job.id()));
+        } else {
+            jdbc.update("""
+                UPDATE jobs SET status = 'SCHEDULED', next_attempt_at = :nextAttemptAt, claimed_at = NULL
+                WHERE id = :id
+                """,
+                new MapSqlParameterSource("id", job.id())
+                    .addValue("nextAttemptAt", ts(retryPolicy.nextAttemptAt(attempt, finishedAt))));
+        }
     }
 
     private static Timestamp ts(Instant i) {
         return i != null ? Timestamp.from(i) : null;
+    }
+
+    private static Instant instant(ResultSet rs, String column) throws SQLException {
+        var ts = rs.getTimestamp(column);
+        return ts != null ? ts.toInstant() : null;
     }
 
     private static class JobRowMapper implements RowMapper<Job> {
@@ -132,9 +184,13 @@ public class JdbcJobRepository implements JobRepository {
                 JobType.valueOf(rs.getString("job_type")),
                 rs.getString("payload"),
                 rs.getString("cron_expr"),
-                rs.getObject("run_at", Instant.class),
+                instant(rs, "run_at"),
                 JobStatus.valueOf(rs.getString("status")),
-                rs.getObject("created_at", Instant.class));
+                instant(rs, "created_at"),
+                rs.getObject("max_retries", Integer.class),
+                rs.getInt("attempt"),
+                instant(rs, "next_attempt_at"),
+                rs.getObject("occurrence_key", UUID.class));
         }
     }
 }

@@ -5,10 +5,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.seifsheikhelarab.meridian.common.model.ExecutionStatus;
+import com.seifsheikhelarab.meridian.common.JobHandler;
 import com.seifsheikhelarab.meridian.common.model.Job;
-import com.seifsheikhelarab.meridian.common.model.JobExecution;
-import com.seifsheikhelarab.meridian.common.model.JobStatus;
 
 public interface JobRepository {
 
@@ -18,13 +16,15 @@ public interface JobRepository {
 
     List<Job> findAll();
 
-    List<Job> findByStatus(JobStatus status);
+    List<Job> claimDue(Instant now, int limit);
 
-    List<Job> findDueJobs(Instant now, int limit);
+    /**
+     * Reclaims claims older than {@code cutoff}: flips CLAIMED → SCHEDULED so the next scan
+     * re-delivers them. Preserves the occurrence key and never touches the retry budget (ADR-0005).
+     *
+     * @return the number of jobs reclaimed
+     */
+    int reclaimStuckClaims(Instant cutoff, int limit);
 
-    void updateStatus(UUID id, JobStatus status);
-
-    void saveExecution(JobExecution execution);
-
-    void updateExecutionStatus(UUID executionId, ExecutionStatus status, Instant finishedAt, String errorMessage);
+    void recordCompletion(Job job, JobHandler.Result result, Instant startedAt);
 }

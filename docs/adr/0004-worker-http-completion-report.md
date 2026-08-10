@@ -1,0 +1,7 @@
+# Workers report terminal results to the coordinator over HTTP
+
+Workers never write scheduling state (ADR-0003). Phase 4 needs a return path: after executing an assignment, the worker must tell the coordinator the outcome so it can write the execution row and compute the retry/dead-letter transition. The worker POSTs a terminal `CompletionReport` (`startedAt`, `success`, `errorMessage`) to `POST /jobs/{id}/completions` on the coordinator; the coordinator's existing transactional `recordCompletion` does the rest. The report contract lives in `common` as the `CompletionReport` DTO so both modules serialize the same shape.
+
+Chosen over a Redis results list drained by the leader: no extra queue hop, no scan-interval latency (reports land immediately), and the coordinator's REST surface already exists. It keeps the worker's only dependency on `common` — the report is a plain HTTP call, not a code dependency on the coordinator module.
+
+The endpoint rejects reports for jobs not in `CLAIMED` status (`409`), which makes a retried duplicate report harmless — best-effort idempotency; occurrence keys (ADR-0001) provide destination-side dedup for re-delivered assignments. The worker retries transient failures (network, 5xx) with bounded backoff (3 attempts) and gives up after; an unreported job then stays `CLAIMED` until the Phase 5 reaper reclaims it. `meridian.assignment.sink=redis` enables the whole Phase 4 stack (Redis `AssignmentSink`, worker poller, HTTP reporter); `meridian.assignment.sink=local` keeps the in-process path.
