@@ -20,6 +20,7 @@ import com.seifsheikhelarab.meridian.common.WorkerIdentity;
 import com.seifsheikhelarab.meridian.common.model.Job;
 import com.seifsheikhelarab.meridian.common.model.JobStatus;
 import com.seifsheikhelarab.meridian.common.model.JobType;
+import com.seifsheikhelarab.meridian.coordinator.workers.WorkerRegistry;
 import com.seifsheikhelarab.meridian.support.InMemoryJobRepository;
 
 class ScanningEngineTest {
@@ -63,7 +64,7 @@ class ScanningEngineTest {
     void countsFailedExecutionsAsFailures() {
         var due = job(JobType.ONE_SHOT, NOW.minusSeconds(1));
         jobs.seed(due);
-        var engine = new ScanningEngine(jobs, new FailingSink(), identity, clock());
+        var engine = new ScanningEngine(jobs, new FailingSink(), new FixedRegistry(identity.getId()), clock());
 
         var result = engine.tick();
 
@@ -77,11 +78,50 @@ class ScanningEngineTest {
     }
 
     @Test
+    @DisplayName("Round-robins assignments across all live workers, not just this process (Phase 4)")
+    void roundRobinsAcrossLiveWorkers() {
+        var w1 = UUID.randomUUID();
+        var w2 = UUID.randomUUID();
+        jobs.seed(job(JobType.ONE_SHOT, NOW.minusSeconds(1)));
+        jobs.seed(job(JobType.ONE_SHOT, NOW.minusSeconds(1)));
+        jobs.seed(job(JobType.ONE_SHOT, NOW.minusSeconds(1)));
+
+        var engine = new ScanningEngine(jobs, sink, new FixedRegistry(w1, w2), clock());
+
+        var result = engine.tick();
+
+        assertThat(result.executed()).isEqualTo(3);
+        assertThat(result.failures()).isZero();
+        // The registry orders workers deterministically, so the first assignment goes to whichever
+        // UUID sorts first, then alternates: w1, w2, w1.
+        var sorted = List.of(w1, w2).stream().sorted().toList();
+        assertThat(sink.assignments).extracting(Assignment::workerId)
+            .containsExactly(sorted.get(0), sorted.get(1), sorted.get(0));
+    }
+
+    @Test
+    @DisplayName("Skips the tick entirely when no worker is live (nothing claimed, nothing delivered)")
+    void skipsTickWhenNoWorkersAreLive() {
+        var due = job(JobType.ONE_SHOT, NOW.minusSeconds(1));
+        jobs.seed(due);
+
+        var engine = new ScanningEngine(jobs, sink, new FixedRegistry(), clock());
+
+        var result = engine.tick();
+
+        assertThat(result.executed()).isZero();
+        assertThat(result.failures()).isZero();
+        assertThat(sink.assignments).isEmpty();
+        // Not even claimed: the job stays SCHEDULED and will be picked up once a worker appears.
+        assertThat(jobs.findById(due.id()).orElseThrow().status()).isEqualTo(JobStatus.SCHEDULED);
+    }
+
+    @Test
     @DisplayName("A cross-process sink that fails to enqueue is recorded as a failure and retried (ADR-0004)")
     void crossProcessEnqueueFailureIsRecorded() {
         var due = job(JobType.ONE_SHOT, NOW.minusSeconds(1));
         jobs.seed(due);
-        var engine = new ScanningEngine(jobs, new CrossProcessFailingSink(), identity, clock());
+        var engine = new ScanningEngine(jobs, new CrossProcessFailingSink(), new FixedRegistry(identity.getId()), clock());
 
         var result = engine.tick();
 
@@ -109,7 +149,7 @@ class ScanningEngineTest {
     void recordsThrowingHandlerAsFailed() {
         var due = job(JobType.ONE_SHOT, NOW.minusSeconds(1));
         jobs.seed(due);
-        var engine = new ScanningEngine(jobs, new ThrowingSink(), identity, clock());
+        var engine = new ScanningEngine(jobs, new ThrowingSink(), new FixedRegistry(identity.getId()), clock());
 
         var result = engine.tick();
 
@@ -126,7 +166,7 @@ class ScanningEngineTest {
     void deadLettersAfterExhaustingRetries() {
         var due = job(JobType.ONE_SHOT, NOW.minusSeconds(1), 1);
         jobs.seed(due);
-        var engine = new ScanningEngine(jobs, new FailingSink(), identity, clock());
+        var engine = new ScanningEngine(jobs, new FailingSink(), new FixedRegistry(identity.getId()), clock());
 
         var result = engine.tick();
 
@@ -137,7 +177,21 @@ class ScanningEngineTest {
     }
 
     private ScanningEngine engine() {
-        return new ScanningEngine(jobs, sink, identity, clock());
+        return new ScanningEngine(jobs, sink, new FixedRegistry(identity.getId()), clock());
+    }
+
+    private static class FixedRegistry implements WorkerRegistry {
+        private final List<UUID> workers;
+
+        FixedRegistry(UUID... workers) {
+            // Same contract as RedisWorkerRegistry: deterministic (sorted) order.
+            this.workers = List.of(workers).stream().sorted().toList();
+        }
+
+        @Override
+        public List<UUID> liveWorkers() {
+            return workers;
+        }
     }
 
     private static Clock clock() {

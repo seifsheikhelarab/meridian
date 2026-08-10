@@ -12,6 +12,9 @@ import com.seifsheikhelarab.meridian.common.WorkerIdentity;
 @Component
 public class HeartbeatService {
 
+    /** Redis key prefix for live-worker heartbeats; read by the coordinator's {@code RedisWorkerRegistry}. */
+    public static final String KEY_PREFIX = "heartbeat:";
+
     private static final Duration TTL = Duration.ofSeconds(10);
 
     private final StringRedisTemplate redis;
@@ -26,7 +29,7 @@ public class HeartbeatService {
         initialDelayString = "${meridian.heartbeat.interval:3000}")
     void beat() {
         redis.opsForValue().set(
-            "heartbeat:" + identity.getId(),
+            KEY_PREFIX + identity.getId(),
             Instant.now().toString(),
             TTL);
     }

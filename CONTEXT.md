@@ -24,7 +24,7 @@ _Avoid_: scheduler-api, control-plane
 Interface in `common` that bridges coordinator and worker. Phase 1-2 uses `LocalAssignmentSink` (same-process direct call); Phase 3+ swaps to `RedisAssignmentSink` (cross-process). This keeps the coordinator module free of execution concerns.
 
 **Assignment**:
-A unit of work handed from the coordinator to a worker: one `Job` destined for one worker. Created by the coordinator's scan loop and delivered through the `AssignmentSink`. Carries an `occurrence_key` (ADR-0001), fixed across retries and reassignments, so a re-delivered assignment can be deduplicated at the destination.
+A unit of work handed from the coordinator to a worker: one `Job` destined for one worker. Created by the coordinator's scan loop, destined for a worker picked round-robin from the live fleet (ADR-0006), and delivered through the `AssignmentSink`. Carries an `occurrence_key` (ADR-0001), fixed across retries and reassignments, so a re-delivered assignment can be deduplicated at the destination.
 _Avoid_: Task (reserved for a future concept)
 
 **Worker Identity**:
@@ -49,9 +49,10 @@ Manual admin action that stops the coordinator from scanning this schedule. Only
 
 **Reaper**:
 The coordinator's leader-side task that turns a claim into a lease: on every scan pass it reclaims
-jobs stuck in `CLAIMED` longer than `meridian.lease.ttl` (default 60s), flipping them back to
-`SCHEDULED` for re-delivery. Preserves the occurrence key (ADR-0001) and never consumes the retry
-budget (ADR-0005).
+jobs stuck in `CLAIMED` longer than `meridian.lease.ttl` (default 60s) whose worker has stopped
+heartbeating (`worker_id` not in the live fleet), flipping them back to `SCHEDULED` for re-delivery.
+A claim held by a live worker is never reclaimed — a backlogged queue is not a dead worker.
+Preserves the occurrence key (ADR-0001) and never consumes the retry budget (ADR-0005).
 _Avoid_: Reassigner, janitor, sweeper
 
 **Occurrence Key** (formerly `logical_version`):

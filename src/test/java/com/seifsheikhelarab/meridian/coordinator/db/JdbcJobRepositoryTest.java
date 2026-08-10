@@ -226,11 +226,30 @@ class JdbcJobRepositoryTest {
         jdbc.getJdbcTemplate().update("UPDATE jobs SET claimed_at = ? WHERE id = ?",
             Timestamp.from(NOW.minusSeconds(120)), stale.id());
 
-        var reclaimed = jobs.reclaimStuckClaims(NOW.minusSeconds(60), 10);
+        var reclaimed = jobs.reclaimStuckClaims(NOW.minusSeconds(60), 10, List.of());
 
         assertThat(reclaimed).isEqualTo(1);
         assertThat(jobs.findById(stale.id()).orElseThrow().status()).isEqualTo(JobStatus.SCHEDULED);
         assertThat(jobs.findById(fresh.id()).orElseThrow().status()).isEqualTo(JobStatus.CLAIMED);
+    }
+
+    @Test
+    @DisplayName("The reaper skips stale claims whose worker is still heartbeating (ADR-0005)")
+    void reclaimSkipsClaimsHeldByLiveWorkers() {
+        var job = newJob(NOW.minusSeconds(1));
+        jobs.save(job);
+        jobs.claimDue(NOW, 10).getFirst();
+        jobs.recordDelivery(job.id(), identity.getId());
+        jdbc.getJdbcTemplate().update("UPDATE jobs SET claimed_at = ? WHERE id = ?",
+            Timestamp.from(NOW.minusSeconds(120)), job.id());
+
+        // Worker still alive: the stale claim is left alone.
+        assertThat(jobs.reclaimStuckClaims(NOW.minusSeconds(60), 10, List.of(identity.getId()))).isZero();
+        assertThat(jobs.findById(job.id()).orElseThrow().status()).isEqualTo(JobStatus.CLAIMED);
+
+        // Worker gone (empty fleet): now reclaimed.
+        assertThat(jobs.reclaimStuckClaims(NOW.minusSeconds(60), 10, List.of())).isEqualTo(1);
+        assertThat(jobs.findById(job.id()).orElseThrow().status()).isEqualTo(JobStatus.SCHEDULED);
     }
 
     @Test
@@ -243,7 +262,7 @@ class JdbcJobRepositoryTest {
         jdbc.getJdbcTemplate().update("UPDATE jobs SET claimed_at = ? WHERE id = ?",
             Timestamp.from(NOW.minusSeconds(120)), job.id());
 
-        var reclaimed = jobs.reclaimStuckClaims(NOW.minusSeconds(60), 10);
+        var reclaimed = jobs.reclaimStuckClaims(NOW.minusSeconds(60), 10, List.of());
 
         assertThat(reclaimed).isEqualTo(1);
         var after = jobs.findById(job.id()).orElseThrow();
@@ -262,7 +281,7 @@ class JdbcJobRepositoryTest {
         jobs.recordCompletion(claimed, new JobHandler.Result(true, null), NOW.minusSeconds(1));
 
         // A far-future cutoff would reclaim any stale claim; the cleared claimed_at makes this a no-op.
-        assertThat(jobs.reclaimStuckClaims(NOW.plusSeconds(3600), 10)).isZero();
+        assertThat(jobs.reclaimStuckClaims(NOW.plusSeconds(3600), 10, List.of())).isZero();
         assertThat(jobs.findById(job.id()).orElseThrow().status()).isEqualTo(JobStatus.COMPLETED);
     }
 

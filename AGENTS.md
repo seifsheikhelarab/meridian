@@ -13,16 +13,22 @@ Distributed job scheduler (scaled-down Quartz/Temporal).
 
 ## Status
 
-Phase 3 code complete:
+Phase 4 code complete:
 - `jobs` / `job_executions` tables via Flyway migration
 - `POST /jobs`, `GET /jobs/{id}`, `GET /jobs` via `JobController`
-- `ScanningEngine` claims due rows atomically (`UPDATE ... RETURNING *` with `FOR UPDATE SKIP LOCKED` subquery), executes via `JobHandler`, writes execution row
+- `ScanningEngine` claims due rows atomically (`UPDATE ... RETURNING *` with `FOR UPDATE SKIP LOCKED` subquery) and round-robins assignments across live workers
+- Live workers discovered from Redis `heartbeat:*` keys (`RedisWorkerRegistry`, ADR-0006); local mode assigns to this process only
+- Cross-process delivery via per-worker Redis lists (`RedisAssignmentSink` + `AssignmentPoller`), results reported over HTTP (`CompletionReporter`, ADR-0004)
 - `LeaderElection` via Redis `SET NX PX` lock, renewed by current holder
 - `HeartbeatService` writes `heartbeat:{workerId}` with TTL every 3s
 - Only the leader runs the scan loop (`ScanScheduler` checks `leaderElection.isLeader()`)
 - `docker-compose.yml` with Postgres 17 + Redis 7
 - Tests use Testcontainers for Postgres + Redis (no external infra needed)
 - Single module — multi-module split deferred to Phase 0
+
+Phase 5 machinery (retries, occurrence keys, claim-lease reaper) is in place; the chaos-test
+deliverable lives in `scripts/chaos-test.sh` (kill -9 a worker mid-flight, assert exactly-once
+against Postgres).
 
 ## Plan
 

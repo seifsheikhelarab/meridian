@@ -2,7 +2,7 @@
 
 Distributed job scheduler — a scaled-down Quartz/Temporal.
 
-**Status:** Phase 5 in progress. Job CRUD + SKIP LOCKED claiming + Redis heartbeats/leader election + leader-only scanning + retry/dead-letter (ADR-0003) + occurrence keys (ADR-0001) + HTTP completion reporting (ADR-0004) + claim-lease reaper (ADR-0005).
+**Status:** Phase 4 code complete — worker discovery from heartbeat keys + round-robin assignment across the live fleet (ADR-0006). Phase 5 machinery (retries, occurrence keys, claim-lease reaper) in place, with the chaos-test deliverable at `scripts/chaos-test.sh`.
 
 ## Quick start
 
@@ -33,7 +33,7 @@ Full API contract (fields, validation, status codes): [docs/api.md](docs/api.md)
 
 - Java 26, Spring Boot 4.1.0 (WebMVC)
 - Postgres 17 + Flyway migrations
-- Redis 7 (reserved for Phase 3+)
+- Redis 7 (heartbeats, leader election, assignment lists)
 - Maven 3.9.16 (wrapper: `./mvnw`)
 
 ## Project structure
@@ -60,9 +60,13 @@ src/main/java/com/seifsheikhelarab/meridian/
 │   │   └── HeartbeatService.java        # Redis TTL heartbeat
 │   ├── rest/
 │   │   └── JobController.java           # POST/GET /jobs, GET /jobs/{id}
-│   └── scanning/
-│       ├── ScanningEngine.java          # claims due jobs, executes, records
-│       └── ScanScheduler.java           # @Scheduled every 5s, leader only
+│   ├── scanning/
+│   │   ├── ScanningEngine.java          # claims due jobs, round-robins workers
+│   │   └── ScanScheduler.java           # @Scheduled every 5s, leader only
+│   └── workers/
+│       ├── WorkerRegistry.java          # live-worker discovery (Phase 4)
+│       ├── LocalWorkerRegistry.java     # local mode: this process only
+│       └── RedisWorkerRegistry.java     # reads heartbeat: keys
 └── worker/
     └── execution/
         └── LoggingJobHandler.java       # log-only handler
@@ -76,6 +80,19 @@ src/main/java/com/seifsheikhelarab/meridian/
 ./mvnw clean           # clean target/
 ```
 
+## Chaos test (Phase 5)
+
+Proves exactly-once execution under worker death: starts 3 nodes in `meridian.assignment.sink=redis`
+mode, submits 24 slow jobs (each runs ~3s), force-kills one worker mid-flight, then asserts in
+Postgres that every job ran exactly once — none lost, none duplicated — via the claim-lease reaper
+(ADR-0005). Fully self-contained: it spins up its own ephemeral Postgres + Redis containers on
+ports 5433/6380 and removes them on exit, so your compose services and dev data are never touched.
+Requires Docker and Java 26.
+
+```bash
+bash scripts/chaos-test.sh
+```
+
 ## Phases
 
 | Phase | What |
@@ -83,9 +100,9 @@ src/main/java/com/seifsheikhelarab/meridian/
 | 0 | Multi-module split, Docker Compose, Flyway |
 | 1 | Job model, CRUD REST, single polling worker |
 | 2 | `SELECT ... FOR UPDATE SKIP LOCKED` claiming |
-| **3** | **Redis heartbeats + leader election ← current** |
+| 3 | Redis heartbeats + leader election |
 | 4 | Job assignment across workers via Redis |
-| 5 | Failure handling (kill -9, reassign, idempotency, dead-letter) |
+| **5** | **Failure handling (kill -9, reassign, idempotency, dead-letter) ← current** |
 | 6 | Observability (Actuator, Prometheus, Grafana) + load test |
 
 See `project.md` for full spec.

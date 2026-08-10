@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -92,20 +93,38 @@ public class JdbcJobRepository implements JobRepository {
     }
 
     @Override
-    public int reclaimStuckClaims(Instant cutoff, int limit) {
+    public void recordDelivery(UUID jobId, UUID workerId) {
+        jdbc.update("""
+            UPDATE jobs SET worker_id = :workerId
+            WHERE id = :jobId AND status = 'CLAIMED'
+            """,
+            new MapSqlParameterSource()
+                .addValue("jobId", jobId)
+                .addValue("workerId", workerId));
+    }
+
+    @Override
+    public int reclaimStuckClaims(Instant cutoff, int limit, Collection<UUID> liveWorkers) {
+        // An empty fleet means every worker is dead, so every stale claim is reclaimable; Spring
+        // cannot render an empty IN list, so substitute TRUE.
+        var workerClause = liveWorkers.isEmpty()
+            ? "TRUE"
+            : "(worker_id IS NULL OR worker_id NOT IN (:liveWorkers))";
         return jdbc.update("""
             UPDATE jobs
-            SET status = 'SCHEDULED', claimed_at = NULL
+            SET status = 'SCHEDULED', claimed_at = NULL, worker_id = NULL
             WHERE id IN (
                 SELECT id FROM jobs
                 WHERE status = 'CLAIMED' AND claimed_at < :cutoff
+                  AND %s
                 ORDER BY claimed_at
                 LIMIT :limit
                 FOR UPDATE SKIP LOCKED
             )
-            """,
+            """.formatted(workerClause),
             new MapSqlParameterSource()
                 .addValue("cutoff", ts(cutoff))
+                .addValue("liveWorkers", liveWorkers)
                 .addValue("limit", limit));
     }
 

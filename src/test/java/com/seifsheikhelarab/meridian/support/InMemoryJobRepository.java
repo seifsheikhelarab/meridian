@@ -20,6 +20,7 @@ public class InMemoryJobRepository implements JobRepository {
 
     private final Map<UUID, Job> jobs = new LinkedHashMap<>();
     private final Map<UUID, Instant> claimedAt = new HashMap<>();
+    private final Map<UUID, UUID> workerOf = new HashMap<>();
     public final List<Job> completed = new ArrayList<>();
 
     public void seed(Job job) {
@@ -62,18 +63,28 @@ public class InMemoryJobRepository implements JobRepository {
     }
 
     @Override
-    public int reclaimStuckClaims(Instant cutoff, int limit) {
+    public void recordDelivery(UUID jobId, UUID workerId) {
+        workerOf.put(jobId, workerId);
+    }
+
+    @Override
+    public int reclaimStuckClaims(Instant cutoff, int limit, java.util.Collection<UUID> liveWorkers) {
         var candidates = jobs.values().stream()
             .filter(j -> j.status() == JobStatus.CLAIMED)
             .filter(j -> {
                 var at = claimedAt.get(j.id());
-                return at != null && at.isBefore(cutoff);
+                if (at == null || !at.isBefore(cutoff)) {
+                    return false;
+                }
+                var worker = workerOf.get(j.id());
+                return worker == null || !liveWorkers.contains(worker);
             })
             .limit(limit)
             .toList();
         for (var job : candidates) {
             jobs.put(job.id(), with(job, JobStatus.SCHEDULED, job.attempt(), job.nextAttemptAt(), job.occurrenceKey()));
             claimedAt.remove(job.id());
+            workerOf.remove(job.id());
         }
         return candidates.size();
     }
