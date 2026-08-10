@@ -56,7 +56,7 @@ class ScanningEngineTest {
         assertThat(sink.assignments.getFirst().occurrenceKey()).isNotNull();
         assertThat(jobs.findById(due.id()).orElseThrow().status()).isEqualTo(JobStatus.COMPLETED);
         assertThat(jobs.findById(notDue.id()).orElseThrow().status()).isEqualTo(JobStatus.SCHEDULED);
-        assertThat(jobs.completed).extracting(Job::id).containsExactly(due.id());
+        assertThat(jobs.completed).extracting(job -> job.id()).containsExactly(due.id());
     }
 
     @Test
@@ -74,7 +74,7 @@ class ScanningEngineTest {
         assertThat(after.status()).isEqualTo(JobStatus.SCHEDULED);
         assertThat(after.attempt()).isEqualTo(1);
         assertThat(after.nextAttemptAt()).isNotNull();
-        assertThat(jobs.completed).extracting(Job::id).containsExactly(due.id());
+        assertThat(jobs.completed).extracting(job -> job.id()).containsExactly(due.id());
     }
 
     @Test
@@ -95,7 +95,7 @@ class ScanningEngineTest {
         // The registry orders workers deterministically, so the first assignment goes to whichever
         // UUID sorts first, then alternates: w1, w2, w1.
         var sorted = List.of(w1, w2).stream().sorted().toList();
-        assertThat(sink.assignments).extracting(Assignment::workerId)
+        assertThat(sink.assignments).extracting(assignment -> assignment.workerId())
             .containsExactly(sorted.get(0), sorted.get(1), sorted.get(0));
     }
 
@@ -158,7 +158,7 @@ class ScanningEngineTest {
         var after = jobs.findById(due.id()).orElseThrow();
         assertThat(after.status()).isEqualTo(JobStatus.SCHEDULED);
         assertThat(after.nextAttemptAt()).isNotNull();
-        assertThat(jobs.completed).extracting(Job::id).containsExactly(due.id());
+        assertThat(jobs.completed).extracting(job -> job.id()).containsExactly(due.id());
     }
 
     @Test
@@ -173,7 +173,7 @@ class ScanningEngineTest {
         assertThat(result.executed()).isEqualTo(1);
         assertThat(result.failures()).isEqualTo(1);
         assertThat(jobs.findById(due.id()).orElseThrow().status()).isEqualTo(JobStatus.DEAD_LETTER);
-        assertThat(jobs.completed).extracting(Job::id).containsExactly(due.id());
+        assertThat(jobs.completed).extracting(job -> job.id()).containsExactly(due.id());
     }
 
     private ScanningEngine engine() {

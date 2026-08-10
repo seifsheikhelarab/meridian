@@ -30,6 +30,10 @@ Phase 5 machinery (retries, occurrence keys, claim-lease reaper) is in place; th
 deliverable lives in `scripts/chaos-test.sh` (kill -9 a worker mid-flight, assert exactly-once
 against Postgres).
 
+Phase 6 observability: `MeridianMetrics` registers domain metrics (workers.active, queue.depth,
+jobs.completed/failed, leader.changes) exported at `/actuator/prometheus`; `docker-compose.yml`
+runs Prometheus + a provisioned Grafana dashboard (config in `observability/`).
+
 ## Plan
 
 `project.md` is the authoritative spec (6 phases). Implement phases in order; each phase depends on the previous one.

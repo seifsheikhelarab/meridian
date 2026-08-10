@@ -2,7 +2,7 @@
 
 Distributed job scheduler — a scaled-down Quartz/Temporal.
 
-**Status:** Phase 4 code complete — worker discovery from heartbeat keys + round-robin assignment across the live fleet (ADR-0006). Phase 5 machinery (retries, occurrence keys, claim-lease reaper) in place, with the chaos-test deliverable at `scripts/chaos-test.sh`.
+**Status:** Phase 4 code complete (worker discovery + round-robin, ADR-0006). Phase 5 machinery (retries, occurrence keys, claim-lease reaper) verified exactly-once by the chaos test at `scripts/chaos-test.sh`. Phase 6 observability (Micrometer → Prometheus → Grafana dashboard) wired up — see [Observability](#observability-phase-6).
 
 ## Quick start
 
@@ -34,6 +34,7 @@ Full API contract (fields, validation, status codes): [docs/api.md](docs/api.md)
 - Java 26, Spring Boot 4.1.0 (WebMVC)
 - Postgres 17 + Flyway migrations
 - Redis 7 (heartbeats, leader election, assignment lists)
+- Micrometer + Prometheus + Grafana (Phase 6)
 - Maven 3.9.16 (wrapper: `./mvnw`)
 
 ## Project structure
@@ -93,6 +94,29 @@ Requires Docker and Java 26.
 bash scripts/chaos-test.sh
 ```
 
+## Observability (Phase 6)
+
+Each node exposes Micrometer metrics at `/actuator/prometheus`, scraped by Prometheus and
+visualized on a pre-provisioned Grafana dashboard (log in at `:3000` with `admin`/`admin`;
+anonymous viewing is enabled). Domain metrics (prefixed `meridian_*`):
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `meridian_workers_active` | gauge | live workers (heartbeat keys) |
+| `meridian_queue_depth` | gauge | assignments waiting in Redis queues |
+| `meridian_jobs_completed_total` | counter | terminal completions (rate → jobs/sec) |
+| `meridian_jobs_failed_total` | counter | failed executions |
+| `meridian_leader_changes_total` | counter | leadership acquisitions |
+
+```bash
+docker compose up -d          # starts Postgres, Redis, Prometheus (:9090), Grafana (:3000)
+./mvnw spring-boot:run        # run the app (or scripts/chaos-test.sh for a 3-node fleet)
+# open http://localhost:3000 → Meridian dashboard
+```
+
+Prometheus scrapes `host.docker.internal:8080` + `8081/8082` (the default node and the
+multi-node chaos fleet). Config and dashboard live in `observability/`.
+
 ## Phases
 
 | Phase | What |
@@ -102,7 +126,7 @@ bash scripts/chaos-test.sh
 | 2 | `SELECT ... FOR UPDATE SKIP LOCKED` claiming |
 | 3 | Redis heartbeats + leader election |
 | 4 | Job assignment across workers via Redis |
-| **5** | **Failure handling (kill -9, reassign, idempotency, dead-letter) ← current** |
-| 6 | Observability (Actuator, Prometheus, Grafana) + load test |
+| 5 | Failure handling (kill -9, reassign, idempotency, dead-letter) |
+| **6** | **Observability (Actuator, Prometheus, Grafana) + load test ← current** |
 
 See `project.md` for full spec.

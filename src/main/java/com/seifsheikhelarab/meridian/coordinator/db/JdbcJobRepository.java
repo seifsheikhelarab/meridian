@@ -23,6 +23,7 @@ import com.seifsheikhelarab.meridian.common.model.Job;
 import com.seifsheikhelarab.meridian.common.model.JobExecution;
 import com.seifsheikhelarab.meridian.common.model.JobStatus;
 import com.seifsheikhelarab.meridian.common.model.JobType;
+import com.seifsheikhelarab.meridian.coordinator.metrics.MeridianMetrics;
 import com.seifsheikhelarab.meridian.coordinator.retry.RetryPolicy;
 
 @Repository
@@ -32,12 +33,15 @@ public class JdbcJobRepository implements JobRepository {
     private final Clock clock;
     private final WorkerIdentity identity;
     private final RetryPolicy retryPolicy;
+    private final MeridianMetrics metrics;
 
-    public JdbcJobRepository(NamedParameterJdbcTemplate jdbc, Clock clock, WorkerIdentity identity, RetryPolicy retryPolicy) {
+    public JdbcJobRepository(NamedParameterJdbcTemplate jdbc, Clock clock, WorkerIdentity identity,
+            RetryPolicy retryPolicy, MeridianMetrics metrics) {
         this.jdbc = jdbc;
         this.clock = clock;
         this.identity = identity;
         this.retryPolicy = retryPolicy;
+        this.metrics = metrics;
     }
 
     @Override
@@ -170,7 +174,9 @@ public class JdbcJobRepository implements JobRepository {
                 WHERE id = :id
                 """,
                 new MapSqlParameterSource("id", job.id()));
+            metrics.jobCompleted();
         } else if (retryPolicy.isExhausted(attempt, job.maxRetries())) {
+            metrics.jobFailed();
             jdbc.update("""
                 UPDATE jobs SET status = 'DEAD_LETTER', next_attempt_at = NULL, claimed_at = NULL
                 WHERE id = :id
@@ -183,6 +189,7 @@ public class JdbcJobRepository implements JobRepository {
                 """,
                 new MapSqlParameterSource("id", job.id())
                     .addValue("nextAttemptAt", ts(retryPolicy.nextAttemptAt(attempt, finishedAt))));
+            metrics.jobFailed();
         }
     }
 

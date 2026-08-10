@@ -7,7 +7,6 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -102,7 +101,7 @@ class JobControllerTest {
         assertThat(job.id()).isEqualTo(id);
         assertThat(job.jobType()).isEqualTo(JobType.ONE_SHOT);
         // Postgres jsonb normalizes formatting, so compare parsed rather than raw text.
-        assertThat(mapper.readTree(job.payload()).get("url").asText()).isEqualTo("https://example.com");
+        assertThat(mapper.readTree(job.payload()).get("url").asString()).isEqualTo("https://example.com");
         assertThat(job.maxRetries()).isEqualTo(5);
         assertThat(job.attempt()).isZero();
         assertThat(job.status()).isEqualTo(JobStatus.SCHEDULED);
@@ -162,7 +161,7 @@ class JobControllerTest {
 
         // Omitted stays null in the DB (the system default applies at retry-evaluation time);
         // an explicit 0 is persisted as-is.
-        assertThat(jobs.findAll()).extracting(Job::maxRetries).containsExactlyInAnyOrder(null, 0);
+        assertThat(jobs.findAll()).extracting(job -> job.maxRetries()).containsExactlyInAnyOrder(null, 0);
     }
 
     @Test
