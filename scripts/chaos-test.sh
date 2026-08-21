@@ -60,16 +60,27 @@ pg() { docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$CHAOS_DB" -t -A -c "$
 log()  { printf '\033[1;34m[chaos]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[chaos] FAIL:\033[0m %s\n' "$*"; exit 1; }
 
-# Force-kill the node JVM LISTENING on a port. netstat's PID is the Windows pid, which works
-# where MSYS pids (from `$!`) go stale for native java.exe and needs no PowerShell round-trip.
+# Force-kill the node JVM listening on a port. Windows: netstat finds the PID (MSYS pids from
+# `$!` go stale for native java.exe) and taskkill ends it. Linux (CI): pkill matches the
+# --server.port argument, anchored with a trailing space so :8080 can't match :80800.
 # Returns 1 if nothing is listening on the port.
+IS_WINDOWS=false
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=true ;; esac
+
 kill_node() {
   local port=$1
-  local pid
-  pid=$(netstat -ano | awk -v p=":$port" '$4 == "LISTENING" && $2 ~ p "$" {print $5}' | sort -u | head -1)
-  if [[ -n "$pid" ]]; then
-    taskkill //F //PID "$pid" >/dev/null 2>&1
-    log "force-killed java on :$port (Windows pid $pid)"
+  if [[ "$IS_WINDOWS" == "true" ]]; then
+    local pid
+    pid=$(netstat -ano | awk -v p=":$port" '$4 == "LISTENING" && $2 ~ p "$" {print $5}' | sort -u | head -1)
+    if [[ -n "$pid" ]]; then
+      taskkill //F //PID "$pid" >/dev/null 2>&1
+      log "force-killed java on :$port (Windows pid $pid)"
+      return 0
+    fi
+    return 1
+  fi
+  if pkill -f -- "--server\\.port=$port "; then
+    log "force-killed java on :$port (pkill)"
     return 0
   fi
   return 1
@@ -87,9 +98,13 @@ trap cleanup EXIT
 [[ "$KILL_NODE" -gt 1 ]] || fail "KILL_NODE=$KILL_NODE is the API node; workers report to its port, pick 2..$NODES"
 command -v docker      >/dev/null || fail "docker is required"
 command -v curl        >/dev/null || fail "curl is required"
-command -v netstat     >/dev/null || fail "netstat is required (for taskkill of node JVMs)"
-command -v taskkill    >/dev/null || fail "taskkill is required"
 java -version >/dev/null 2>&1 || fail "java (26) is required"
+if [[ "$IS_WINDOWS" == "true" ]]; then
+  command -v netstat  >/dev/null || fail "netstat is required (for taskkill of node JVMs)"
+  command -v taskkill >/dev/null || fail "taskkill is required"
+else
+  command -v pkill    >/dev/null || fail "pkill is required (to kill node JVMs)"
+fi
 
 # ---- 1. Build (rebuild when missing, not a Boot jar, or sources are newer) ----
 if [[ ! -f "$JAR" ]] || ! jar tf "$JAR" 2>/dev/null | grep -q 'BOOT-INF/' ||

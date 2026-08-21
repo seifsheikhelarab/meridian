@@ -52,9 +52,9 @@ runs Prometheus + a provisioned Grafana dashboard (config in `observability/`).
 - **Flyway over JPA auto-ddl** — `project.md` is explicit: write `V{version}__{description}.sql` from the start. Never use `spring.jpa.hibernate.ddl-auto`.
 - **Local dev infra** — Postgres + Redis via `docker-compose.yml`.
 - **No interfaces with one implementation** — see the `ScanningEngine` class (concrete, no interface). Don't add a redundant interface layer.
+- **CI runs tests + chaos test** — `.github/workflows/ci.yml` gates every change on `mvnw verify` and the chaos test (P2 of `docs/prod-readiness-plan.md`); deploy automation still deferred.
 - **Idempotency keys** — use `job_id + logical_version`, not execution row ID (Phase 5).
 - **No speculative multi-module** — stay single-module until Phase 0 splits it.
-- **No speculative CI/deploy** — none planned yet.
 
 ## Available skills
 

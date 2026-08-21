@@ -43,16 +43,24 @@ public class ApiTokenAuthFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
             FilterChain chain) throws ServletException, IOException {
-        if (!token.isBlank()) {
+        if (token.isBlank()) {
+            // Dev mode: no token configured, nothing requires one. SecurityConfig refuses to
+            // boot this configuration under the prod profile.
+            authenticateAs("dev");
+        } else {
             var header = request.getHeader("Authorization");
             if (header != null && header.startsWith(BEARER_PREFIX)
                     && MessageDigest.isEqual(
                         header.substring(BEARER_PREFIX.length()).getBytes(StandardCharsets.UTF_8),
                         token.getBytes(StandardCharsets.UTF_8))) {
-                SecurityContextHolder.getContext().setAuthentication(
-                    new UsernamePasswordAuthenticationToken("api-client", null, List.of()));
+                authenticateAs("api-client");
             }
         }
         chain.doFilter(request, response);
+    }
+
+    private static void authenticateAs(String principal) {
+        SecurityContextHolder.getContext().setAuthentication(
+            new UsernamePasswordAuthenticationToken(principal, null, List.of()));
     }
 }

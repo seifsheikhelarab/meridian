@@ -50,13 +50,20 @@ pg() { docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$LOAD_DB" -t -A -c "$1
 log()  { printf '\033[1;34m[load]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[load] FAIL:\033[0m %s\n' "$*"; exit 1; }
 
+IS_WINDOWS=false
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=true ;; esac
+
 kill_node() {
   local port=$1
-  local pid
-  pid=$(netstat -ano | awk -v p=":$port" '$4 == "LISTENING" && $2 ~ p "$" {print $5}' | sort -u | head -1)
-  if [[ -n "$pid" ]]; then
-    taskkill //F //PID "$pid" >/dev/null 2>&1 || true
+  if [[ "$IS_WINDOWS" == "true" ]]; then
+    local pid
+    pid=$(netstat -ano | awk -v p=":$port" '$4 == "LISTENING" && $2 ~ p "$" {print $5}' | sort -u | head -1)
+    if [[ -n "$pid" ]]; then
+      taskkill //F //PID "$pid" >/dev/null 2>&1 || true
+    fi
+    return 0
   fi
+  pkill -f -- "--server\\.port=$port " >/dev/null 2>&1 || true
 }
 
 cleanup() {
@@ -70,9 +77,13 @@ trap cleanup EXIT
 # ---- 0. Preflight ----
 command -v docker      >/dev/null || fail "docker is required"
 command -v curl        >/dev/null || fail "curl is required"
-command -v netstat     >/dev/null || fail "netstat is required (for cleanup of node JVMs)"
-command -v taskkill    >/dev/null || fail "taskkill is required"
 java -version >/dev/null 2>&1 || fail "java (26) is required"
+if [[ "$IS_WINDOWS" == "true" ]]; then
+  command -v netstat  >/dev/null || fail "netstat is required (for cleanup of node JVMs)"
+  command -v taskkill >/dev/null || fail "taskkill is required"
+else
+  command -v pkill    >/dev/null || fail "pkill is required (to clean up node JVMs)"
+fi
 
 # ---- 1. Build (rebuild when missing, not a Boot jar, or sources are newer) ----
 if [[ ! -f "$JAR" ]] || ! jar tf "$JAR" 2>/dev/null | grep -q 'BOOT-INF/' ||

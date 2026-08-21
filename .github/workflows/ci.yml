@@ -1,0 +1,38 @@
+# CI (Phase P2, prod-readiness-plan.md): tests on every push/PR, plus the chaos test —
+# the exactly-once-under-worker-kill guarantee is the project's core artifact, so it guards
+# every change too. Chaos needs docker (ubuntu runners have it) and runs against a jar built
+# with tests skipped (the verify job already ran them).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 26
+      - name: Build and test
+        run: ./mvnw -B verify
+
+  chaos:
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      SETTLE_TIMEOUT_S: "180"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 26
+      - name: Package (tests covered by the verify job)
+        run: ./mvnw -B -DskipTests package
+      - name: Chaos test — kill a worker mid-flight, assert exactly-once
+        run: bash scripts/chaos-test.sh
