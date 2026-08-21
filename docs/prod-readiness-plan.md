@@ -1,0 +1,58 @@
+# Production readiness plan
+
+Scope decided by grilling session (2026-08-21): few VMs with systemd + Docker, internal-only
+trust domain (plain HTTP, no TLS), full single-node-death survival, <40 jobs/s target (scan loop
+untouched), Postgres + Redis as containers on one durable VM.
+
+## Phase P1 — Auth (Spring Security)
+
+- Add `spring-boot-starter-security`; one `SecurityFilterChain`:
+  - Bearer token from env (`MERIDIAN_API_TOKEN`), constant-time compare, required on
+    `/jobs/**` and `/actuator/**`
+  - `/actuator/health` stays open — nginx upstream checks need it unauthenticated
+- `CompletionReporter` sends the token header; chaos/load scripts pass `-H "Authorization: ..."`
+- Tests: 401 without token, 200 with, health reachable anonymously
+
+## Phase P2 — CI (guards everything after)
+
+- `.github/workflows/ci.yml`: ubuntu runner, JDK 26, `./mvnw verify` (Testcontainers works there)
+- Port `kill_node()` in `scripts/chaos-test.sh` + `scripts/load-test.sh` from
+  netstat/taskkill to a Linux branch using `pkill -f server.port=` (uname guard keeps Windows dev working)
+- Second CI job runs `bash scripts/chaos-test.sh` against the built jar
+
+## Phase P3 — HA delivery path
+
+- Per-worker-VM nginx: `upstream meridian_coordinators { server vm1:8080; server vm2:8080; server vm3:8080; }`,
+  passive health checks; workers set `meridian.coordinator.base-url=http://localhost/nginx-port`
+- Job submitters hit any node directly (all nodes serve the API); DNS A-records optional
+- Chaos test upgrade: killing node 1 must now also pass (it's no longer special) — drop the
+  KILL_NODE>1 restriction once reporting goes through nginx
+
+## Phase P4 — Packaging + deploy artifacts
+
+- Multi-stage `Dockerfile` (Maven build → JRE 26 runtime image)
+- `deploy/` directory: systemd unit for the app jar/container, `docker-compose.prod.yml`
+  (Postgres 17 + Redis 7 with volumes), `EnvironmentFile` template (DB creds, API token,
+  sink=redis, base-url), chmod-600 root-owned notes
+- Config moves fully env-var driven; no secrets in `application.properties`
+
+## Phase P5 — Ops surface
+
+- `POST /jobs/{id}/requeue`: DEAD_LETTER → SCHEDULED, clears claim fields; 409 on non-DEAD_LETTER
+- Grafana alert rules in `observability/` (provisioned like the dashboard):
+  `meridian_workers_active == 0` for 5m, `meridian_queue_depth` rising over 10m,
+  no `meridian_leader_changes` increment in 15m, dead-letter count > 0
+- Notifications stay in the Grafana UI (per decision)
+
+## Phase P6 — Backup
+
+- systemd timer: nightly `pg_dump | gzip` piped to S3-compatible bucket (aws-cli/minio-client),
+  object-lock or lifecycle rule for retention
+- Restore runbook section: spin fresh container, restore dump, restart nodes
+
+## Explicitly out of scope (decided)
+
+- TLS/certs — private network trust domain
+- Scan-loop throughput work — ceiling documented at ~50 jobs/s
+- Vault-style secret management — EnvironmentFile suffices
+- Multi-region, autoscaling, per-worker tokens

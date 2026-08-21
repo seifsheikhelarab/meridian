@@ -52,7 +52,10 @@ import com.seifsheikhelarab.meridian.worker.reporting.CompletionReporter;
     "meridian.scan.interval=999999999",
     "meridian.election.interval=999999999",
     "meridian.heartbeat.interval=999999999",
-    "meridian.worker.poll-interval-ms=999999999"
+    "meridian.worker.poll-interval-ms=999999999",
+    // P1: the coordinator under test requires the bearer token, so these flows also prove the
+    // CompletionReporter authenticates its completion reports.
+    "meridian.api.token=test-token-123"
 })
 @SuppressWarnings("resource")
 class AssignmentPollerIntegrationTest {
@@ -164,7 +167,7 @@ class AssignmentPollerIntegrationTest {
 
     private AssignmentPoller poller(JobHandler handler) {
         return new AssignmentPoller(redisTemplate, mapper, identity, handler,
-            new CompletionReporter("http://localhost:" + port), clock);
+            new CompletionReporter("http://localhost:" + port, "test-token-123"), clock);
     }
 
     private Job saveAndClaim() {

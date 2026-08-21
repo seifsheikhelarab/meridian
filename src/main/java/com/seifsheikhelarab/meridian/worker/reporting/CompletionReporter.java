@@ -30,8 +30,17 @@ public class CompletionReporter {
 
     private final RestClient restClient;
 
-    public CompletionReporter(@Value("${meridian.coordinator.base-url:http://localhost:8080}") String baseUrl) {
-        this.restClient = RestClient.builder().baseUrl(baseUrl).build();
+    public CompletionReporter(@Value("${meridian.coordinator.base-url:http://localhost:8080}") String baseUrl,
+            @Value("${meridian.api.token:}") String apiToken) {
+        this.restClient = RestClient.builder()
+            .baseUrl(baseUrl)
+            .requestInterceptor((request, body, execution) -> {
+                if (!apiToken.isBlank()) {
+                    request.getHeaders().setBearerAuth(apiToken);
+                }
+                return execution.execute(request, body);
+            })
+            .build();
     }
 
     /** Returns true when the coordinator accepted the report (or had already recorded it). */
