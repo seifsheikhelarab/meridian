@@ -1,15 +1,11 @@
 package com.seifsheikhelarab.meridian.coordinator.scanning;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 
 import com.seifsheikhelarab.meridian.coordinator.election.LeaderElection;
 import com.seifsheikhelarab.meridian.coordinator.reaping.ClaimedJobReaper;
 
 public class ScanScheduler {
-
-    private static final Logger log = LoggerFactory.getLogger(ScanScheduler.class);
 
     private final ScanningEngine engine;
     private final ClaimedJobReaper reaper;
@@ -29,9 +25,6 @@ public class ScanScheduler {
     void scan() {
         if (!leader.isLeader()) return;
         reaper.reap();
-        var result = engine.tick();
-        if (result.executed() > 0) {
-            log.info("Scan complete: {} delivered, {} failures", result.executed(), result.failures());
-        }
+        engine.tick();
     }
 }

@@ -31,9 +31,9 @@ public class MeridianMetrics {
     private final StringRedisTemplate redis;
     private final WorkerRegistry workers;
 
-    private final Counter jobsCompleted;
-    private final Counter jobsFailed;
-    private final Counter leaderAcquisitions;
+    public final Counter jobsCompleted;
+    public final Counter jobsFailed;
+    public final Counter leaderAcquired;
 
     public MeridianMetrics(MeterRegistry registry, StringRedisTemplate redis, WorkerRegistry workers) {
         this.redis = redis;
@@ -44,7 +44,7 @@ public class MeridianMetrics {
         this.jobsFailed = Counter.builder("meridian.jobs.failed")
             .description("Execution attempts recorded as failed")
             .register(registry);
-        this.leaderAcquisitions = Counter.builder("meridian.leader.changes")
+        this.leaderAcquired = Counter.builder("meridian.leader.changes")
             .description("Times this node acquired leadership")
             .register(registry);
         // Lambdas rather than method references on `this`: the Eclipse JDT null analysis flags the
@@ -55,18 +55,6 @@ public class MeridianMetrics {
         Gauge.builder("meridian.queue.depth", this, m -> m.queueDepth())
             .description("Assignments waiting in workers' Redis queues")
             .register(registry);
-    }
-
-    public void jobCompleted() {
-        jobsCompleted.increment();
-    }
-
-    public void jobFailed() {
-        jobsFailed.increment();
-    }
-
-    public void leaderAcquired() {
-        leaderAcquisitions.increment();
     }
 
     private long activeWorkers() {

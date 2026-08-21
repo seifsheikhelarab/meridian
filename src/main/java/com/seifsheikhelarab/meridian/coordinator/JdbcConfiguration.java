@@ -4,7 +4,6 @@ import java.time.Clock;
 import java.time.Duration;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -18,7 +17,6 @@ import com.seifsheikhelarab.meridian.coordinator.election.LeaderElection;
 import com.seifsheikhelarab.meridian.coordinator.workers.WorkerRegistry;
 
 @Configuration
-@ConditionalOnProperty(name = "meridian.jdbc.enabled", havingValue = "true", matchIfMissing = true)
 public class JdbcConfiguration {
 
     @Bean

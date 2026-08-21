@@ -40,6 +40,10 @@ POLL_INTERVAL_MS="${POLL_INTERVAL_MS:-200}"
 SETTLE_TIMEOUT_S="${SETTLE_TIMEOUT_S:-120}"
 
 API_PORT="${API_PORT:-8080}"
+# P1 auth: when set, nodes boot with the token and every API curl sends it. Empty = dev mode.
+MERIDIAN_API_TOKEN="${MERIDIAN_API_TOKEN:-}"
+AUTH=()
+[[ -n "$MERIDIAN_API_TOKEN" ]] && AUTH=(-H "Authorization: Bearer $MERIDIAN_API_TOKEN")
 PG_PORT="${PG_PORT:-5433}"
 REDIS_PORT="${REDIS_PORT:-6380}"
 CHAOS_DB=meridian_chaos
@@ -138,12 +142,12 @@ COMMON_ARGS=(
   --meridian.worker.poll-interval-ms="$POLL_INTERVAL_MS"
   --meridian.handler.job-duration-ms="$JOB_DURATION_MS"
   --meridian.coordinator.base-url="http://localhost:$API_PORT"
+  --meridian.api.token="$MERIDIAN_API_TOKEN"
 )
-for i in $(seq 1 "$NODES"); do
-  port=$((API_PORT + i - 1))
-  log "Starting node $i on :$port (log: $LOG_DIR/node$i.log)"
-  java -jar "$JAR" --server.port="$port" "${COMMON_ARGS[@]}" > "$LOG_DIR/node$i.log" 2>&1 &
-done
+# Node 1 boots alone: concurrent Flyway baselines against a fresh empty DB race
+# ("already exists, and is empty"). Once node 1 has migrated, the rest can start in parallel.
+log "Starting node 1 on :$API_PORT (log: $LOG_DIR/node1.log)"
+java -jar "$JAR" --server.port="$API_PORT" "${COMMON_ARGS[@]}" > "$LOG_DIR/node1.log" 2>&1 &
 
 # The log is freshly truncated by this run, so a "Started" line can only come from OUR node —
 # unlike a curl to the port, which a leftover process from a previous run could answer.
@@ -156,6 +160,22 @@ if ! grep -aq 'Started MeridianApplication' "$LOG_DIR/node1.log" 2>/dev/null; th
   tail -20 "$LOG_DIR/node1.log" || true
   fail "node 1 did not finish starting on :$API_PORT"
 fi
+
+for i in $(seq 2 "$NODES"); do
+  port=$((API_PORT + i - 1))
+  log "Starting node $i on :$port (log: $LOG_DIR/node$i.log)"
+  java -jar "$JAR" --server.port="$port" "${COMMON_ARGS[@]}" > "$LOG_DIR/node$i.log" 2>&1 &
+done
+
+for _ in $(seq 1 90); do
+  up=1
+  for i in $(seq 2 "$NODES"); do
+    grep -aq 'Started MeridianApplication' "$LOG_DIR/node$i.log" 2>/dev/null || { up=0; break; }
+  done
+  [[ "$up" == "1" ]] && break
+  sleep 1
+done
+[[ "$up" == "1" ]] || fail "not all nodes finished starting within 90s"
 curl -sf "http://localhost:$API_PORT/actuator/health" >/dev/null 2>&1 || fail "coordinator not healthy on :$API_PORT"
 log "All $NODES nodes up; node 1 (leader + API) on :$API_PORT"
 
@@ -163,7 +183,7 @@ log "All $NODES nodes up; node 1 (leader + API) on :$API_PORT"
 log "Submitting $JOBS jobs (each runs ~${JOB_DURATION_MS}ms)..."
 for _ in $(seq 1 "$JOBS"); do
   code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://localhost:$API_PORT/jobs" \
-    -H 'Content-Type: application/json' \
+    -H 'Content-Type: application/json' "${AUTH[@]}" \
     -d '{"jobType":"ONE_SHOT","payload":"{\"url\":\"https://chaos.example.com\"}"}')
   [[ "$code" == "201" ]] || fail "job submission returned HTTP $code"
 done
