@@ -135,17 +135,21 @@ public class JdbcJobRepository implements JobRepository {
     @Override
     @Transactional
     public void recordCompletion(Job job, JobHandler.Result result, Instant startedAt) {
-        var attempt = jdbc.queryForObject("""
-            UPDATE jobs SET attempt = attempt + 1 WHERE id = :id RETURNING attempt
+        // The claim holder recorded by recordDelivery is the worker that actually ran the job;
+        // in-process mode never records a delivery, so fall back to this node's own identity.
+        RowMapper<AttemptHolder> holderMapper = (rs, n) ->
+            new AttemptHolder(rs.getInt("attempt"), rs.getObject("worker_id", UUID.class));
+        var holder = jdbc.queryForObject("""
+            UPDATE jobs SET attempt = attempt + 1 WHERE id = :id RETURNING attempt, worker_id
             """,
-            new MapSqlParameterSource("id", job.id()), Integer.class);
+            new MapSqlParameterSource("id", job.id()), holderMapper);
 
         var finishedAt = clock.instant();
         var execution = new JobExecution(
             UUID.randomUUID(),
             job.id(),
-            identity.getId(),
-            attempt,
+            holder.workerId() != null ? holder.workerId() : identity.getId(),
+            holder.attempt(),
             startedAt,
             finishedAt,
             result.success() ? ExecutionStatus.COMPLETED : ExecutionStatus.FAILED,
@@ -174,9 +178,9 @@ public class JdbcJobRepository implements JobRepository {
                 WHERE id = :id
                 """,
                 new MapSqlParameterSource("id", job.id()));
-            metrics.jobCompleted();
-        } else if (retryPolicy.isExhausted(attempt, job.maxRetries())) {
-            metrics.jobFailed();
+            metrics.jobsCompleted.increment();
+        } else if (retryPolicy.isExhausted(holder.attempt(), job.maxRetries())) {
+            metrics.jobsFailed.increment();
             jdbc.update("""
                 UPDATE jobs SET status = 'DEAD_LETTER', next_attempt_at = NULL, claimed_at = NULL
                 WHERE id = :id
@@ -188,10 +192,12 @@ public class JdbcJobRepository implements JobRepository {
                 WHERE id = :id
                 """,
                 new MapSqlParameterSource("id", job.id())
-                    .addValue("nextAttemptAt", ts(retryPolicy.nextAttemptAt(attempt, finishedAt))));
-            metrics.jobFailed();
+                    .addValue("nextAttemptAt", ts(retryPolicy.nextAttemptAt(holder.attempt(), finishedAt))));
+            metrics.jobsFailed.increment();
         }
     }
+
+    private record AttemptHolder(int attempt, UUID workerId) {}
 
     private static Timestamp ts(Instant i) {
         return i != null ? Timestamp.from(i) : null;
