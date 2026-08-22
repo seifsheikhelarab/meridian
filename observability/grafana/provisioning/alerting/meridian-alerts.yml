@@ -1,0 +1,95 @@
+# Meridian alert rules (Phase P5, prod-readiness-plan.md), provisioned into Grafana unified
+# alerting. Notifications stay in the Grafana UI (per decision) — no contact points configured.
+# Metric names follow the Micrometer Prometheus naming: dots become underscores, counters get
+# the _total suffix.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: meridian
+    folder: Meridian
+    interval: 30s
+    rules:
+      - title: No live workers
+        condition: C
+        for: 5m
+        annotations:
+          summary: Meridian has zero live workers for 5 minutes — nothing is executing jobs.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            model:
+              expr: 'max(meridian_workers_active)'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+      - title: Queue depth not draining
+        condition: C
+        for: 10m
+        annotations:
+          summary: >-
+            Assignments have been sitting in worker queues above 50 for 10 minutes — workers
+            are stuck or too slow for the submission rate.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            model:
+              expr: 'min(meridian_queue_depth)'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [50]
+      - title: Leader stalled or flapping
+        condition: C
+        for: 15m
+        annotations:
+          summary: >-
+            Summed leader acquisitions across all nodes have not changed in 15 minutes. Zero
+            means no node holds (or is winning) leadership; rapid change would mean flapping,
+            which this rule does not catch by design — check the dashboard for that.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(increase(meridian_leader_changes_total[15m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+      - title: Jobs dead-lettered
+        condition: C
+        for: 0m
+        annotations:
+          summary: >-
+            A job exhausted its retry budget and landed in DEAD_LETTER. Inspect with
+            GET /jobs?status=DEAD_LETTER and requeue via POST /jobs/{id}/requeue once fixed.
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            model:
+              expr: 'increase(meridian_jobs_dead_lettered_total[5m])'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]

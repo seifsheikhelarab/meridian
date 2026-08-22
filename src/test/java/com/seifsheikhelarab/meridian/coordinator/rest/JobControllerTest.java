@@ -7,6 +7,7 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -18,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -185,6 +187,27 @@ class JobControllerTest {
     void getUnknownJobIsNotFound() throws Exception {
         mvc.perform(get("/jobs/{id}", UUID.randomUUID()))
             .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("POST /jobs/{id}/requeue requeues DEAD_LETTER and 409s everything else")
+    void requeueIsOnlyForDeadLettered() throws Exception {
+        var deadId = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO jobs (id, job_type, payload, status, created_at, attempt, max_retries)
+            VALUES (:id, 'ONE_SHOT', '{}', 'DEAD_LETTER', :now, 3, 3)
+            """, new MapSqlParameterSource().addValue("id", deadId).addValue("now", java.sql.Timestamp.from(Instant.now())));
+        var liveId = UUID.randomUUID();
+        jdbc.update("""
+            INSERT INTO jobs (id, job_type, payload, status, created_at, attempt, max_retries)
+            VALUES (:id, 'ONE_SHOT', '{}', 'SCHEDULED', :now, 0, 3)
+            """, new MapSqlParameterSource().addValue("id", liveId).addValue("now", java.sql.Timestamp.from(Instant.now())));
+
+        mvc.perform(post("/jobs/{id}/requeue", deadId)).andExpect(status().isNoContent());
+        assertThat(jobs.findById(deadId).orElseThrow().status()).isEqualTo(JobStatus.SCHEDULED);
+
+        mvc.perform(post("/jobs/{id}/requeue", liveId)).andExpect(status().isConflict());
+        mvc.perform(post("/jobs/{id}/requeue", UUID.randomUUID())).andExpect(status().isConflict());
     }
 
     private String body(JobType type, String payload, Integer maxRetries) throws Exception {

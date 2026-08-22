@@ -307,6 +307,27 @@ class JdbcJobRepositoryTest {
         return ts != null ? ts.toInstant() : null;
     }
 
+    @Test
+    @DisplayName("requeueDeadLettered flips only DEAD_LETTER to SCHEDULED and clears claim fields")
+    void requeueFlipsOnlyDeadLettered() {
+        var dead = newJob(NOW.minusSeconds(1), 1);
+        jobs.save(dead);
+        var claimedDead = jobs.claimDue(NOW, 10).getFirst();
+        jobs.recordCompletion(claimedDead, new JobHandler.Result(false, "boom"), NOW.minusSeconds(1));
+
+        var scheduled = newJob(NOW.minusSeconds(1));
+        jobs.save(scheduled);
+
+        assertThat(jobs.requeueDeadLettered(dead.id())).isTrue();
+        var requeued = jobs.findById(dead.id()).orElseThrow();
+        assertThat(requeued.status()).isEqualTo(JobStatus.SCHEDULED);
+        assertThat(requeued.nextAttemptAt()).isNull();
+
+        // Non-DEAD_LETTER is refused — a requeued job can't be double-scheduled by an operator retry.
+        assertThat(jobs.requeueDeadLettered(scheduled.id())).isFalse();
+        assertThat(jobs.requeueDeadLettered(UUID.randomUUID())).isFalse();
+    }
+
     private static Job newJob(Instant runAt) {
         return newJob(runAt, 3);
     }

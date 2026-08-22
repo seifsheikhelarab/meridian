@@ -106,6 +106,18 @@ public class InMemoryJobRepository implements JobRepository {
         }
     }
 
+    @Override
+    public boolean requeueDeadLettered(UUID jobId) {
+        var job = jobs.get(jobId);
+        if (job == null || job.status() != JobStatus.DEAD_LETTER) {
+            return false;
+        }
+        jobs.put(jobId, with(job, JobStatus.SCHEDULED, job.attempt(), null, job.occurrenceKey()));
+        claimedAt.remove(jobId);
+        workerOf.remove(jobId);
+        return true;
+    }
+
     private static Job with(Job job, JobStatus status, int attempt, Instant nextAttemptAt, UUID occurrenceKey) {
         return new Job(job.id(), job.jobType(), job.payload(), job.cronExpr(),
             job.runAt(), status, job.createdAt(), job.maxRetries(), attempt, nextAttemptAt, occurrenceKey);

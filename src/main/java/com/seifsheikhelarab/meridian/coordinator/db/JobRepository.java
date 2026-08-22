@@ -35,4 +35,13 @@ public interface JobRepository {
     int reclaimStuckClaims(Instant cutoff, int limit, java.util.Collection<UUID> liveWorkers);
 
     void recordCompletion(Job job, JobHandler.Result result, Instant startedAt);
+
+    /**
+     * Operator requeue (prod-readiness-plan.md P5): flips DEAD_LETTER → SCHEDULED and clears the
+     * claim fields so the next scan re-delivers. Only DEAD_LETTER jobs are requeueable — a 409
+     * from this method's caller guards everything else.
+     *
+     * @return true when the job was requeued; false when it wasn't DEAD_LETTER
+     */
+    boolean requeueDeadLettered(UUID jobId);
 }

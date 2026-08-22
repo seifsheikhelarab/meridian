@@ -33,6 +33,7 @@ public class MeridianMetrics {
 
     public final Counter jobsCompleted;
     public final Counter jobsFailed;
+    public final Counter jobsDeadLettered;
     public final Counter leaderAcquired;
 
     public MeridianMetrics(MeterRegistry registry, StringRedisTemplate redis, WorkerRegistry workers) {
@@ -43,6 +44,9 @@ public class MeridianMetrics {
             .register(registry);
         this.jobsFailed = Counter.builder("meridian.jobs.failed")
             .description("Execution attempts recorded as failed")
+            .register(registry);
+        this.jobsDeadLettered = Counter.builder("meridian.jobs.dead_lettered")
+            .description("Jobs that exhausted their retry budget and were dead-lettered")
             .register(registry);
         this.leaderAcquired = Counter.builder("meridian.leader.changes")
             .description("Times this node acquired leadership")

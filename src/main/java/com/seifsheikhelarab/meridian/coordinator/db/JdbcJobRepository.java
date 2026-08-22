@@ -181,6 +181,7 @@ public class JdbcJobRepository implements JobRepository {
             metrics.jobsCompleted.increment();
         } else if (retryPolicy.isExhausted(holder.attempt(), job.maxRetries())) {
             metrics.jobsFailed.increment();
+            metrics.jobsDeadLettered.increment();
             jdbc.update("""
                 UPDATE jobs SET status = 'DEAD_LETTER', next_attempt_at = NULL, claimed_at = NULL
                 WHERE id = :id
@@ -195,6 +196,16 @@ public class JdbcJobRepository implements JobRepository {
                     .addValue("nextAttemptAt", ts(retryPolicy.nextAttemptAt(holder.attempt(), finishedAt))));
             metrics.jobsFailed.increment();
         }
+    }
+
+    @Override
+    public boolean requeueDeadLettered(UUID jobId) {
+        return jdbc.update("""
+            UPDATE jobs
+            SET status = 'SCHEDULED', claimed_at = NULL, worker_id = NULL, next_attempt_at = NULL
+            WHERE id = :jobId AND status = 'DEAD_LETTER'
+            """,
+            new MapSqlParameterSource("jobId", jobId)) == 1;
     }
 
     private record AttemptHolder(int attempt, UUID workerId) {}

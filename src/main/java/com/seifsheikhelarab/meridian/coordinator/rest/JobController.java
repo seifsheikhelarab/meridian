@@ -65,6 +65,18 @@ public class JobController {
         return ResponseEntity.noContent().build();
     }
 
+    /**
+     * Operator requeue (prod-readiness-plan.md P5): gives a DEAD_LETTER job its budget back.
+     * Only DEAD_LETTER is requeueable — anything else is a 409, so a requeued job can never be
+     * double-scheduled by a racing operator retry (the status flip makes the second call 409).
+     */
+    @PostMapping("/{id}/requeue")
+    public ResponseEntity<Void> requeue(@PathVariable UUID id) {
+        return jobs.requeueDeadLettered(id)
+            ? ResponseEntity.noContent().build()
+            : ResponseEntity.status(HttpStatus.CONFLICT).build();
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<Job> get(@PathVariable UUID id) {
         return jobs.findById(id)
