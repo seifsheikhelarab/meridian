@@ -1,0 +1,29 @@
+# Datastores for a Meridian VM (Phase P4, prod-readiness-plan.md). The app itself runs under
+# systemd (see deploy/meridian.service) and points at these via the EnvironmentFile.
+# Postgres is the only durable state; its volume is what the P6 backup timer dumps.
+# Redis holds only ephemeral scheduling state (heartbeats, assignment queues, leader lock).
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${MERIDIAN_DB_USER:?set in /etc/meridian/meridian.env}
+      POSTGRES_PASSWORD: ${MERIDIAN_DB_PASSWORD:?set in /etc/meridian/meridian.env}
+      POSTGRES_DB: meridian
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+
+volumes:
+  pgdata:
+  redisdata:

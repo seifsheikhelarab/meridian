@@ -1,0 +1,30 @@
+# systemd unit for one Meridian node (Phase P4, prod-readiness-plan.md).
+# Install: useradd --system --create-home meridian
+#          cp deploy/meridian.service /etc/systemd/system/
+#          systemctl daemon-reload && systemctl enable --now meridian
+# Secrets live in /etc/meridian/meridian.env (EnvironmentFile, chmod 600 root:root) —
+# see deploy/meridian.env.template. The app jar is built by CI or `./mvnw -DskipTests package`.
+
+[Unit]
+Description=Meridian scheduler node
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+User=meridian
+Group=meridian
+EnvironmentFile=/etc/meridian/meridian.env
+ExecStart=/usr/bin/java -XX:MaxRAMPercentage=75 -jar /opt/meridian/meridian.jar \
+    --server.port=${MERIDIAN_PORT}
+Restart=on-failure
+RestartSec=5
+
+# Hardening: the node needs only its port and outbound network.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

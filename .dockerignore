@@ -1,0 +1,9 @@
+target/
+.git/
+.github/
+.idea/
+*.iml
+scripts/
+docs/
+deploy/
+observability/
