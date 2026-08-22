@@ -22,11 +22,15 @@ untouched), Postgres + Redis as containers on one durable VM.
 
 ## Phase P3 — HA delivery path
 
-- Per-worker-VM nginx: `upstream meridian_coordinators { server vm1:8080; server vm2:8080; server vm3:8080; }`,
-  passive health checks; workers set `meridian.coordinator.base-url=http://localhost/nginx-port`
+- **Implemented as client-side failover** (deviation from the grilled nginx-per-VM decision):
+  `meridian.coordinator.base-url` is a comma-separated candidate list; `CompletionReporter`
+  rotates candidates per report and moves to the next on connect failure. Chosen after
+  dockerized nginx proved unable to reach host-published ports on Docker Desktop/WSL2
+  (`host.docker.internal` and the bridge gateway both dead-end), which made the proxy shape
+  untestable on Windows dev boxes. One mechanism, verified everywhere; `deploy/nginx/` keeps
+  the centralized-proxy conf as a documented alternative for prod VMs.
 - Job submitters hit any node directly (all nodes serve the API); DNS A-records optional
-- Chaos test upgrade: killing node 1 must now also pass (it's no longer special) — drop the
-  KILL_NODE>1 restriction once reporting goes through nginx
+- Chaos test: killing node 1 now passes — `KILL_NODE=1 bash scripts/chaos-test.sh` is green
 
 ## Phase P4 — Packaging + deploy artifacts
 

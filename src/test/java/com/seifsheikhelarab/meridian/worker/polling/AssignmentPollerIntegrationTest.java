@@ -165,6 +165,21 @@ class AssignmentPollerIntegrationTest {
         assertThat(executions(job.id())).hasSize(1);
     }
 
+    @Test
+    @DisplayName("A report to a dead coordinator fails over to the next candidate (P3)")
+    void reportFailsOverToNextCoordinator() {
+        var job = saveAndClaim();
+        var handler = new FixedHandler(new JobHandler.Result(true, null));
+        // First candidate is a dead port; the reporter must land on the live one.
+        var poller = new AssignmentPoller(redisTemplate, mapper, identity, handler,
+            new CompletionReporter("http://localhost:1/ ,http://localhost:" + port, "test-token-123"), clock);
+
+        new RedisAssignmentSink(redisTemplate, mapper).deliver(new Assignment(job, identity.getId(), job.occurrenceKey()));
+        poller.poll();
+
+        assertThat(jobs.findById(job.id()).orElseThrow().status()).isEqualTo(JobStatus.COMPLETED);
+    }
+
     private AssignmentPoller poller(JobHandler handler) {
         return new AssignmentPoller(redisTemplate, mapper, identity, handler,
             new CompletionReporter("http://localhost:" + port, "test-token-123"), clock);

@@ -20,9 +20,9 @@
 #   SCAN_INTERVAL_MS=1000  POLL_INTERVAL_MS=200  SETTLE_TIMEOUT_S=120
 #   PG_PORT=5433  REDIS_PORT=6380  API_PORT=8080
 #
-# KILL_NODE is 1-based and must not be 1: workers report completions to node 1's port, so a
-# dead node 1 would silently drop reports (jobs would stay CLAIMED until the reaper — and then
-# keep failing to report). Killing any other node exercises the reaper path cleanly.
+# KILL_NODE is 1-based and may be ANY node, including 1: workers report completions to the
+# full coordinator URL list and fail over client-side (CompletionReporter), so a dead node
+# never strands reports — the exact production shape this test exists to exercise.
 
 set -euo pipefail
 
@@ -95,7 +95,6 @@ cleanup() {
 trap cleanup EXIT
 
 # ---- 0. Preflight ----
-[[ "$KILL_NODE" -gt 1 ]] || fail "KILL_NODE=$KILL_NODE is the API node; workers report to its port, pick 2..$NODES"
 command -v docker      >/dev/null || fail "docker is required"
 command -v curl        >/dev/null || fail "curl is required"
 java -version >/dev/null 2>&1 || fail "java (26) is required"
@@ -144,6 +143,11 @@ for _ in $(seq 1 60); do
 done
 [[ "$ready" == "1" ]] || fail "chaos Postgres did not become ready"
 
+# P3 HA: workers report completions to a comma-separated coordinator list and fail over
+# client-side (CompletionReporter), so ANY node can be killed — including node 1.
+COORDINATOR_URLS=$(for i in $(seq 1 "$NODES"); do printf 'http://localhost:%s,' "$((API_PORT + i - 1))"; done)
+COORDINATOR_URLS="${COORDINATOR_URLS%,}"
+
 # ---- 3. Start nodes ----
 mkdir -p "$LOG_DIR"
 COMMON_ARGS=(
@@ -156,7 +160,7 @@ COMMON_ARGS=(
   --meridian.scan.interval="$SCAN_INTERVAL_MS"
   --meridian.worker.poll-interval-ms="$POLL_INTERVAL_MS"
   --meridian.handler.job-duration-ms="$JOB_DURATION_MS"
-  --meridian.coordinator.base-url="http://localhost:$API_PORT"
+  --meridian.coordinator.base-url="$COORDINATOR_URLS"
   --meridian.api.token="$MERIDIAN_API_TOKEN"
 )
 # Node 1 boots alone: concurrent Flyway baselines against a fresh empty DB race
