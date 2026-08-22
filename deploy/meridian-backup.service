@@ -1,0 +1,15 @@
+# Nightly backup of the durable VM's Postgres (Phase P6, prod-readiness-plan.md).
+# Install on the durable VM:
+#   cp deploy/backup.sh /usr/local/bin/meridian-backup.sh && chmod +x /usr/local/bin/meridian-backup.sh
+#   cp deploy/meridian-backup.{service,timer} /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now meridian-backup.timer
+# BACKUP_S3_BUCKET and AWS credentials go into /etc/meridian/meridian.env (already an
+# EnvironmentFile — add them there rather than a second file).
+
+[Unit]
+Description=Meridian nightly Postgres backup to S3-compatible storage
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/meridian/meridian.env
+ExecStart=/bin/bash -c 'BACKUP_S3_BUCKET="$BACKUP_S3_BUCKET" MERIDIAN_DB_USER="$MERIDIAN_DB_USER" /usr/local/bin/meridian-backup.sh'

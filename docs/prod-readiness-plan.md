@@ -51,8 +51,15 @@ untouched), Postgres + Redis as containers on one durable VM.
 ## Phase P6 — Backup
 
 - systemd timer: nightly `pg_dump | gzip` piped to S3-compatible bucket (aws-cli/minio-client),
-  object-lock or lifecycle rule for retention
-- Restore runbook section: spin fresh container, restore dump, restart nodes
+  object-lock or lifecycle rule for retention — `deploy/backup.sh` + `deploy/meridian-backup.{service,timer}`
+- **Restore runbook**: on a fresh durable VM, bring up the datastores
+  (`docker compose -f deploy/docker-compose.prod.yml up -d`), then:
+  1. `aws s3 cp s3://<bucket>/meridian/<stamp>.sql.gz - | gunzip | docker exec -i <pg-container> psql -U meridian -d meridian`
+     (into an empty database; Flyway's history table is inside the dump, so no migration step)
+  2. Point nodes at it via `/etc/meridian/meridian.env`, restart with systemd
+  3. Redis is empty and that is correct: heartbeats reappear within seconds, the leader lock is
+     re-contended by any live node, and CLAIMED jobs older than the lease TTL are reclaimed by
+     the reaper — in-flight work self-heals, COMPLETED work was durable in Postgres
 
 ## Explicitly out of scope (decided)
 
