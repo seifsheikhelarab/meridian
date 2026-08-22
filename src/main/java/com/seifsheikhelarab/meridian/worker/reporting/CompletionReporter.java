@@ -3,7 +3,6 @@ package com.seifsheikhelarab.meridian.worker.reporting;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,7 +33,8 @@ public class CompletionReporter {
     private static final int MAX_ATTEMPTS = 3;
 
     private final List<RestClient> restClients;
-    private final AtomicInteger cursor = new AtomicInteger();
+    // Poller thread is the only caller — no atomic needed.
+    private int cursor;
 
     public CompletionReporter(@Value("${meridian.coordinator.base-url:http://localhost:8080}") String baseUrls,
             @Value("${meridian.api.token:}") String apiToken) {
@@ -58,7 +58,7 @@ public class CompletionReporter {
 
     /** Returns true when the coordinator accepted the report (or had already recorded it). */
     public boolean report(UUID jobId, CompletionReport report) {
-        int start = Math.floorMod(cursor.getAndIncrement(), restClients.size());
+        int start = Math.floorMod(cursor++, restClients.size());
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             var restClient = restClients.get(Math.floorMod(start + attempt - 1, restClients.size()));
             try {

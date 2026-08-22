@@ -27,8 +27,9 @@ untouched), Postgres + Redis as containers on one durable VM.
   rotates candidates per report and moves to the next on connect failure. Chosen after
   dockerized nginx proved unable to reach host-published ports on Docker Desktop/WSL2
   (`host.docker.internal` and the bridge gateway both dead-end), which made the proxy shape
-  untestable on Windows dev boxes. One mechanism, verified everywhere; `deploy/nginx/` keeps
-  the centralized-proxy conf as a documented alternative for prod VMs.
+  untestable on Windows dev boxes. One mechanism, verified everywhere. (A centralized nginx
+  proxy conf was briefly kept as an alternative and removed — nothing consumed it; reintroduce
+  at deploy time only if failover ever needs to move off the worker process.)
 - Job submitters hit any node directly (all nodes serve the API); DNS A-records optional
 - Chaos test: killing node 1 now passes — `KILL_NODE=1 bash scripts/chaos-test.sh` is green
 

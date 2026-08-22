@@ -12,4 +12,4 @@ Description=Meridian nightly Postgres backup to S3-compatible storage
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/meridian/meridian.env
-ExecStart=/bin/bash -c 'BACKUP_S3_BUCKET="$BACKUP_S3_BUCKET" MERIDIAN_DB_USER="$MERIDIAN_DB_USER" /usr/local/bin/meridian-backup.sh'
+ExecStart=/usr/local/bin/meridian-backup.sh
